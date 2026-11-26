@@ -1,0 +1,27 @@
+{
+  "name": "playwright-data-validation",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "playwright test",
+    "test:report": "playwright show-report",
+    "typecheck": "tsc --noEmit"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "@types/node": "^26.6.10",
+    "@xmldom/xmldom": "^0.9.12",
+    "exceljs": "^4.4.0",
+    "pdfjs-dist": "^6.5.438",
+    "typescript": "^7.0.2",
+    "xpath": "^0.1.0"
+  },
+  "overrides": {
+    "uuid": "^11.1.1"
+  }
+}

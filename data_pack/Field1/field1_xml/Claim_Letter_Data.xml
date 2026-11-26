@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- DUMMY TEST DATA - all names, numbers and addresses are fictitious -->
+<GetClaimResponse>
+  <Header>
+    <LetterDate>2026-11-25</LetterDate>
+    <LetterRef>LTR-2026-004517</LetterRef>
+    <Channel>Post</Channel>
+  </Header>
+  <BusinessData>
+    <Claim>
+      <claimNumber>MTR-2026-118204</claimNumber>
+      <lossType>Motor</lossType>
+      <brand>CareSure</brand>
+      <lossDate>2026-09-14</lossDate>
+      <lodgedDate>2026-09-16</lodgedDate>
+      <daysOpen>70</daysOpen>
+      <policy>
+        <policyNumber>CSM-55120934</policyNumber>
+        <product>Comprehensive Car</product>
+        <excess>750.00</excess>
+      </policy>
+      <insured>
+        <title>Ms</title>
+        <firstName>Priya</firstName>
+        <lastName>Sample</lastName>
+        <address>
+          <line1>Flat 4, 21 Example Street</line1>
+          <suburb>Testville</suburb>
+          <state>NSW</state>
+          <postcode>2000</postcode>
+        </address>
+        <preferredLanguage>HI</preferredLanguage>
+      </insured>
+      <vehicle>
+        <registration>DUMMY-01</registration>
+        <make>Toyota</make>
+        <model>Corolla</model>
+        <year>2021</year>
+      </vehicle>
+      <liability>
+        <decision>Partial</decision>
+        <percentage>70</percentage>
+      </liability>
+      <injuries>
+        <sustained>false</sustained>
+      </injuries>
+      <thirdParty present="true">
+        <name>A. Placeholder</name>
+        <insurer>Example Mutual</insurer>
+      </thirdParty>
+      <settlement>
+        <assessedAmount>14850.00</assessedAmount>
+        <liabilityShare>10395.00</liabilityShare>
+        <payableAmount>9645.00</payableAmount>
+        <paymentMethod>BACS</paymentMethod>
+        <bank>
+          <accountName>P Sample</accountName>
+          <accountLast4>4321</accountLast4>
+        </bank>
+        <paymentDate>2026-11-28</paymentDate>
+      </settlement>
+      <handler>
+        <name>Sam Dummy</name>
+        <phone>1800 000 000</phone>
+        <email>claims@example.invalid</email>
+      </handler>
+    </Claim>
+  </BusinessData>
+</GetClaimResponse>
