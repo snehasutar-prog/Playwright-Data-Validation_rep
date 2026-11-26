@@ -1,11 +1,15 @@
 {
   "name": "playwright-data-validation",
   "version": "1.0.0",
+  "engines": {
+    "node": ">=22.13.0"
+  },
   "description": "",
   "main": "index.js",
   "scripts": {
     "test": "playwright test",
     "test:report": "playwright show-report",
+    "test:custom-report": "playwright test",
     "typecheck": "tsc --noEmit"
   },
   "keywords": [],
