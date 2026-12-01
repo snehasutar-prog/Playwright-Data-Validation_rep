@@ -1,0 +1,46 @@
+{
+  "vehicle details table": {
+    "pattern": "Vehicle details",
+    "flags": "i"
+  },
+  "full liability accepted": {
+    "pattern": "full liability|accepted in full|100%[^.]*liabilit",
+    "flags": "i"
+  },
+  "partial liability": {
+    "pattern": "We have accepted\\s+\\d+%\\s+of the liability",
+    "flags": "i"
+  },
+  "excess deduction row": {
+    "pattern": "Less policy excess",
+    "flags": "i"
+  },
+  "payment by bank transfer": {
+    "pattern": "by bank transfer",
+    "flags": "i"
+  },
+  "payment by cheque": {
+    "pattern": "by cheque",
+    "flags": "i"
+  },
+  "senior approval note": {
+    "pattern": "senior claims approval",
+    "flags": "i"
+  },
+  "injury support": {
+    "pattern": "injury support",
+    "flags": "i"
+  },
+  "third-party recovery": {
+    "pattern": "Recovering costs from the other party",
+    "flags": "i"
+  },
+  "interpreter services": {
+    "pattern": "Free interpreter services are available",
+    "flags": "i"
+  },
+  "delay apology": {
+    "pattern": "sorry this has taken longer than our usual",
+    "flags": "i"
+  }
+}

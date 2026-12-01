@@ -1,33 +1,33 @@
 import { test } from '@playwright/test';
 import {
   initializeDataPackValidation,
-  selectedDataPackName,
+  selectedDataPackNames,
   validateExcelMappings,
   validateFieldsAndRules,
   validatePdfComparison,
 } from '../utils/claimLetterValidation';
 
-test.describe(`${selectedDataPackName} claims letter validation`, () => {
-  test.describe.configure({ mode: 'serial' });
+for (const dataPackName of selectedDataPackNames) {
+  test.describe(`${dataPackName} claims letter validation`, () => {
+    test.beforeAll(async () => {
+      await initializeDataPackValidation(dataPackName);
+    });
 
-  test.beforeAll(async () => {
-    await initializeDataPackValidation();
+    test(
+      'Validates Excel mappings, mapped business rules, and claim-letter PDFs',
+      async ({}, testInfo) => {
+        await test.step('Validate Excel field and rule mappings', () => {
+          validateExcelMappings(dataPackName);
+        });
+
+        await test.step('Validate mapped business rules and expected Scriptura PDF text', async () => {
+          await validateFieldsAndRules(dataPackName);
+        });
+
+        await test.step('Attach Scriptura/Elab PDF comparison evidence', async () => {
+          await validatePdfComparison(testInfo, dataPackName);
+        });
+      },
+    );
   });
-
-  test(
-    'Validates Excel mappings, mapped business rules, and claim-letter PDFs',
-    async ({}, testInfo) => {
-      await test.step('Validate Excel field and rule mappings', () => {
-        validateExcelMappings();
-      });
-
-      await test.step('Validate mapped business rules and expected Scriptura PDF text', async () => {
-        await validateFieldsAndRules();
-      });
-
-      await test.step('Attach Scriptura/Elab PDF comparison evidence', async () => {
-        await validatePdfComparison(testInfo);
-      });
-    },
-  );
-});
+}

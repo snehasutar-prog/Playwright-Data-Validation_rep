@@ -1,0 +1,27 @@
+{
+  "planHash": "26e19031fd4e99a857d26cf2ca72e883e1a5f707757b142c514922260bfe2335",
+  "phase": "standalone",
+  "recordedAtUtc": "2026-12-01T03:27:00.2063892Z",
+  "retryCount": 0,
+  "resetBaseline": false,
+  "complete": true,
+  "result": {
+    "setupSucceeded": false,
+    "setupDurationMs": 15338,
+    "setupFailureOutput": "setup step 0 \u0027npm\u0027 failed (exit=-4048, timedOut=False)\r\nnpm ERR! code EPERM\r\nnpm ERR! syscall unlink\r\nnpm ERR! path D:\\Playwright-Data-Validation_rep\\node_modules\\@napi-rs\\canvas-win32-x64-msvc\\skia.win32-x64-msvc.node\r\nnpm ERR! errno -4048\r\nnpm ERR! Error: EPERM: operation not permitted, unlink \u0027D:\\Playwright-Data-Validation_rep\\node_modules\\@napi-rs\\canvas-win32-x64-msvc\\skia.win32-x64-msvc.node\u0027\r\nnpm ERR!  [Error: EPERM: operation not permitted, unlink \u0027D:\\Playwright-Data-Validation_rep\\node_modules\\@napi-rs\\canvas-win32-x64-msvc\\skia.win32-x64-msvc.node\u0027] {\r\nnpm ERR!   errno: -4048,\r\nnpm ERR!   code: \u0027EPERM\u0027,\r\nnpm ERR!   syscall: \u0027unlink\u0027,\r\nnpm ERR!   path: \u0027D:\\\\Playwright-Data-Validation_rep\\\\node_modules\\\\@napi-rs\\\\canvas-win32-x64-msvc\\\\skia.win32-x64-msvc.node\u0027\r\nnpm ERR! }\r\nnpm ERR! \r\nnpm ERR! The operation was rejected by your operating system.\r\nnpm ERR! It\u0027s possible that the file was already in use (by a text editor or antivirus),\r\nnpm ERR! or that you lack permissions to access it.\r\nnpm ERR! \r\nnpm ERR! If you believe this might be a permissions issue, please double-check the\r\nnpm ERR! permissions of the file and its containing directories, or try running\r\nnpm ERR! the command again as root/Administrator.\r\n\r\nnpm ERR! A complete log of this run can be found in:\r\nnpm ERR!     C:\\Users\\ravada-sankar\\AppData\\Local\\npm-cache\\_logs\\2026-12-01T03_26_51_698Z-debug-0.log\r\n",
+    "assertions": [],
+    "executions": [
+      {
+        "source": "setup[0]",
+        "resolvedExecutable": "C:\\Users\\ravada-sankar\\Tools\\node-v18.16.0\\node-v18.16.0\\npm.CMD",
+        "args": [
+          "ci"
+        ],
+        "cwd": "D:\\Playwright-Data-Validation_rep",
+        "env": {},
+        "prependPath": [],
+        "platform": "win32"
+      }
+    ]
+  }
+}

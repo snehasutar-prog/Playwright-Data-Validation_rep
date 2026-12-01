@@ -14,8 +14,23 @@ export interface BusinessRule {
   name: string;
   condition: string;
   fieldIds: string[];
+  whenTrue: string;
+  whenFalse: string;
   resultWithDummyXml: string;
   pdfState: string;
+}
+
+export interface ClaimLetterTestCase {
+  id: string;
+  templateId: string;
+  templateName: string;
+  ruleId: string;
+  ruleName: string;
+  fieldIds: string[];
+  fieldNames: string[];
+  product: string;
+  testData: string;
+  expectedResult: string;
 }
 
 function cellText(cell: ExcelJS.Cell): string {
@@ -132,6 +147,8 @@ export async function extractExcelSchema(
     'Rule name',
     'Condition (XPath 1.0)',
     'Data fields',
+    'When TRUE',
+    'When FALSE',
     'Result with dummy XML',
     'In the PDF',
   ]).map((row): BusinessRule => ({
@@ -139,6 +156,8 @@ export async function extractExcelSchema(
     name: row['Rule name'],
     condition: row['Condition (XPath 1.0)'],
     fieldIds: parseFieldIds(row['Data fields']),
+    whenTrue: row['When TRUE'],
+    whenFalse: row['When FALSE'],
     resultWithDummyXml: row['Result with dummy XML'].toUpperCase(),
     pdfState: row['In the PDF'],
   }));
@@ -148,4 +167,48 @@ export async function extractExcelSchema(
   }
 
   return { fields, rules };
+}
+
+export async function extractClaimLetterTestCases(
+  testCasesPath: string,
+): Promise<ClaimLetterTestCase[]> {
+  const workbook = await loadWorkbook(testCasesPath);
+  const worksheet = workbook.worksheets.find(
+    (sheet) => sheet.name.toLowerCase().replace(/\s+/g, '') === 'testcases',
+  );
+
+  if (!worksheet) {
+    throw new Error(
+      `Could not find the Test Cases worksheet in ${testCasesPath}.`,
+    );
+  }
+
+  const rows = readTable(worksheet, [
+    'TC#',
+    'Template Id',
+    'Template Name',
+    'Business Rule',
+    'Business Rule Name',
+    'Field ID',
+    'Field Name',
+    'Product',
+    'Test Data',
+    'Expected result',
+  ]);
+
+  return rows.map((row) => ({
+    id: row['TC#'],
+    templateId: row['Template Id'],
+    templateName: row['Template Name'],
+    ruleId: row['Business Rule'],
+    ruleName: row['Business Rule Name'],
+    fieldIds: row['Field ID'].match(/F\d{2}/g) ?? [],
+    fieldNames: row['Field Name']
+      .split(/\r?\n/)
+      .map((name) => name.trim())
+      .filter(Boolean),
+    product: row.Product,
+    testData: row['Test Data'],
+    expectedResult: row['Expected result'],
+  }));
 }

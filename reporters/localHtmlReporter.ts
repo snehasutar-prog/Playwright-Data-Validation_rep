@@ -74,6 +74,19 @@ interface ReportTest {
   attempts: ReportAttempt[];
 }
 
+interface ClaimLetterCaseData {
+  id: string;
+  templateId: string;
+  templateName: string;
+  ruleId: string;
+  ruleName: string;
+  fields: Array<{ id: string; name: string }>;
+  product: string;
+  testData: string;
+  expectedResult: string;
+  negative: boolean;
+}
+
 interface TestRecord {
   test: TestCase;
   attempts: PendingAttempt[];
@@ -260,22 +273,187 @@ function renderTest(test: ReportTest): string {
   return `<article class="test-card" data-status="${status}" data-title="${escapeHtml(searchText)}"><details><summary class="test-summary"><span class="status status-${status}">${status.replace('-', ' ')}</span><span class="test-title">${escapeHtml(test.title)}</span><span class="test-duration">${formatDuration(totalDuration)}</span></summary><div class="test-content"><p class="breadcrumb">${escapeHtml(test.titlePath.join(' › '))}</p><div class="metadata"><span>${escapeHtml(test.file)}:${test.line}:${test.column}</span><span>Project: ${escapeHtml(test.project || 'Default')}</span><span>Expected: ${escapeHtml(test.expectedStatus)}</span><span>Timeout: ${formatDuration(test.timeout)}</span></div>${test.tags.length ? `<p class="tags">${test.tags.map((tag) => `<span>${escapeHtml(tag)}</span>`).join('')}</p>` : ''}${annotations ? `<section><h4>Annotations</h4><ul>${annotations}</ul></section>` : ''}${test.attempts.map(renderAttempt).join('')}</div></details></article>`;
 }
 
+function claimLetterCase(test: ReportTest): ClaimLetterCaseData | undefined {
+  const annotation = test.annotations.find(
+    (item) => item.type === 'claim-letter-test-case',
+  );
+  if (!annotation?.description) return undefined;
+
+  const data = JSON.parse(annotation.description) as Partial<ClaimLetterCaseData>;
+  if (
+    typeof data.id !== 'string' ||
+    typeof data.templateId !== 'string' ||
+    typeof data.templateName !== 'string' ||
+    typeof data.ruleId !== 'string' ||
+    typeof data.ruleName !== 'string' ||
+    !Array.isArray(data.fields) ||
+    typeof data.product !== 'string' ||
+    typeof data.testData !== 'string' ||
+    typeof data.expectedResult !== 'string' ||
+    typeof data.negative !== 'boolean'
+  ) {
+    throw new Error(`Invalid claim-letter report metadata for "${test.title}".`);
+  }
+  return data as ClaimLetterCaseData;
+}
+
+function findAttachment(
+  tests: ReportTest[],
+  attachmentName: string,
+): ReportAttachment | undefined {
+  const findInSteps = (steps: ReportStep[]): ReportAttachment | undefined => {
+    for (const step of steps) {
+      const attachment = step.attachments.find((item) => item.name === attachmentName);
+      if (attachment) return attachment;
+      const nested = findInSteps(step.steps);
+      if (nested) return nested;
+    }
+    return undefined;
+  };
+
+  for (const test of tests) {
+    for (const attempt of test.attempts) {
+      const attachment = attempt.attachments.find(
+        (item) => item.name === attachmentName,
+      );
+      if (attachment) return attachment;
+      const nested = findInSteps(attempt.steps);
+      if (nested) return nested;
+    }
+  }
+  return undefined;
+}
+
+function findFirstTestCasePdfScreenshot(
+  tests: ReportTest[],
+): ReportAttachment | undefined {
+  for (const test of tests) {
+    const data = claimLetterCase(test);
+    if (!data) continue;
+
+    for (const attempt of test.attempts) {
+      const attachment = attempt.attachments.find(
+        (item) =>
+          item.name.startsWith(`${data.id}-`) &&
+          item.name.endsWith('-pdf-screenshot.png'),
+      );
+      if (attachment) return attachment;
+    }
+  }
+  return undefined;
+}
+
+function failedFields(test: ReportTest, data: ClaimLetterCaseData): string {
+  const errors = test.attempts.flatMap((attempt) => attempt.errors).join('\n');
+  const failedIds = new Set(errors.match(/\bF\d{2}\b/g) ?? []);
+  const matches = data.fields.filter((field) => failedIds.has(field.id));
+  const unknownIds = [...failedIds].filter(
+    (id) => !data.fields.some((field) => field.id === id),
+  );
+  const names = [
+    ...matches.map((field) => `${field.id} - ${field.name}`),
+    ...unknownIds,
+  ];
+
+  if (names.length) return names.map(escapeHtml).join('<br>');
+  return outcomeClass(test) === 'failed'
+    ? 'No field ID identified; see failure details'
+    : '—';
+}
+
+function renderCasePdfScreenshots(test: ReportTest, data: ClaimLetterCaseData): string {
+  const screenshots = test.attempts
+    .flatMap((attempt) => attempt.attachments)
+    .filter(
+      (attachment) =>
+        attachment.name.startsWith(`${data.id}-`) &&
+        attachment.name.endsWith('-pdf-screenshot.png'),
+    );
+
+  if (screenshots.length === 0) {
+    return outcomeClass(test) === 'failed'
+      ? 'Failed PDF screenshot unavailable'
+      : '—';
+  }
+
+  return `<div class="case-pdf-screenshots">${screenshots
+    .map((attachment) => {
+      const sourceName = attachment.name
+        .slice(data.id.length + 1)
+        .replace(/-pdf-screenshot\.png$/i, '')
+        .replace(/-/g, ' ');
+      const label = escapeHtml(sourceName);
+      if (attachment.error || !attachment.dataUrl) {
+        return `<span class="attachment-error">${label}: ${escapeHtml(attachment.error ?? 'Screenshot data is unavailable.')}</span>`;
+      }
+
+      return `<a class="screenshot-link" href="${attachment.dataUrl}" target="_blank" rel="noreferrer">View ${label}</a>`;
+    })
+    .join('')}</div>`;
+}
+
+function renderClaimLetterCaseRow(test: ReportTest): string {
+  const data = claimLetterCase(test);
+  if (!data) return '';
+
+  const status = outcomeClass(test);
+  const errors = test.attempts.flatMap((attempt) => attempt.errors);
+  const failureDetails = errors.length
+    ? `<details class="failure-details"><summary>View failure details</summary>${errors.map((error) => `<pre class="error">${escapeHtml(error)}</pre>`).join('')}</details>`
+    : '—';
+  const fields = data.fields
+    .map((field) => `<span class="field-chip">${escapeHtml(field.id)} · ${escapeHtml(field.name)}</span>`)
+    .join(' ');
+
+  return `<tr>
+    <td><strong>${escapeHtml(data.id)}</strong><span class="cell-subtitle">${escapeHtml(data.ruleName)}</span></td>
+    <td><strong>${escapeHtml(data.templateId)}</strong><span class="cell-subtitle">${escapeHtml(data.product)}</span></td>
+    <td><strong>${escapeHtml(data.ruleId)} · ${escapeHtml(data.ruleName)}</strong><div class="mapped-fields">${fields}</div></td>
+    <td><span class="negative-badge ${data.negative ? 'is-negative' : 'is-positive'}">${data.negative ? 'Negative' : 'Positive'}</span></td>
+    <td><details class="expected-result"><summary>Expected behavior</summary><p>${escapeHtml(data.expectedResult)}</p><p><strong>Input scenario:</strong> ${escapeHtml(data.testData)}</p></details></td>
+    <td><span class="status status-${status}">${status.replace('-', ' ')}</span></td>
+    <td>${failedFields(test, data)}${errors.length ? `<div class="failure-in-cell">${failureDetails}</div>` : ''}</td>
+    <td>${renderCasePdfScreenshots(test, data)}</td>
+  </tr>`;
+}
+
 function renderReport(
   tests: ReportTest[],
   run: FullResult,
   globalErrors: string[],
 ): string {
-  const stats = {
-    passed: tests.filter((test) => outcomeClass(test) === 'passed').length,
-    failed: tests.filter((test) => outcomeClass(test) === 'failed').length,
-    flaky: tests.filter((test) => outcomeClass(test) === 'flaky').length,
-    skipped: tests.filter((test) => outcomeClass(test) === 'skipped').length,
-    expectedFailures: tests.filter((test) => outcomeClass(test) === 'expected-failure').length,
+  const scenarioTests = tests.filter((test) => claimLetterCase(test));
+  const technicalTests = tests.filter((test) => !claimLetterCase(test));
+  const scenarioStats = {
+    passed: scenarioTests.filter((test) => outcomeClass(test) === 'passed').length,
+    failed: scenarioTests.filter((test) => outcomeClass(test) === 'failed').length,
+    negative: scenarioTests.filter((test) => claimLetterCase(test)?.negative).length,
   };
   const statusClass = run.status === 'passed' ? 'passed' : 'failed';
-  const renderedTests = tests.map(renderTest).join('');
+  const renderedCases = scenarioTests.map(renderClaimLetterCaseRow).join('');
+  const renderedTests = technicalTests.map(renderTest).join('');
   const renderedErrors = globalErrors.length
     ? `<section class="global-errors"><h2>Run-level errors</h2>${globalErrors.map((error) => `<pre class="error">${escapeHtml(error)}</pre>`).join('')}</section>`
+    : '';
+  const candidateScreenshot = findAttachment(tests, 'candidate-pdf-screenshot.png');
+  const scripturaScreenshot = findAttachment(tests, 'scriptura-pdf-screenshot.png');
+  const screenshot =
+    candidateScreenshot ??
+    scripturaScreenshot ??
+    findFirstTestCasePdfScreenshot(tests);
+  const screenshotTitle =
+    candidateScreenshot || scripturaScreenshot
+      ? 'PDF field-mapping screenshot'
+      : 'Failed testcase PDF screenshot';
+  const screenshotDescription =
+    candidateScreenshot || scripturaScreenshot
+      ? 'The image is rendered from a claim-letter PDF and includes all pages captured for this run.'
+      : 'The first failed testcase PDF is shown here. Use the screenshot links in each testcase row to view its PDFs.';
+  const screenshotMarkup = screenshot?.dataUrl
+    ? `<a href="${screenshot.dataUrl}" target="_blank" rel="noreferrer"><img src="${screenshot.dataUrl}" alt="${escapeHtml(screenshot.name)}"></a><p>${escapeHtml(screenshot.name)} · click to open full size</p>`
+    : `<p class="attachment-error">${escapeHtml(screenshot?.error ?? 'PDF mapping screenshot was not attached to this run.')}</p>`;
+  const technicalSection = renderedTests
+    ? `<details class="technical-results"><summary>Technical validation details (${technicalTests.length} checks)</summary><div class="toolbar"><input id="search" type="search" placeholder="Search checks, steps, or files" aria-label="Search technical checks"><select id="status-filter" aria-label="Filter by status"><option value="all">All statuses</option><option value="passed">Passed</option><option value="failed">Failed</option><option value="flaky">Flaky</option><option value="skipped">Skipped</option><option value="expected-failure">Expected failures</option></select></div><section class="test-list" id="test-list">${renderedTests}</section><div id="empty-state">No checks match this filter.</div></details>`
     : '';
 
   return `<!doctype html>
@@ -283,7 +461,7 @@ function renderReport(
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Playwright Data Validation - Test Report</title>
+  <title>Claims Letter Validation - Stakeholder Report</title>
   <style>
     :root{font-family:Inter,"Segoe UI",Arial,sans-serif;color:#172033;background:#f3f6fb;font-synthesis:none}
     *{box-sizing:border-box}body{margin:0}header{background:#101a35;color:#fff;padding:28px max(24px,calc((100vw - 1200px)/2));border-bottom:4px solid #61d5b5}
@@ -315,55 +493,70 @@ function renderReport(
     .file-attachment{padding:9px 12px;border:1px solid #dce3ed;border-radius:7px;color:#175ea8}
     .file-attachment span{float:right;color:#66728a}.global-errors{margin:20px 0;padding:16px;background:#fff;border:1px solid #f0caca;border-radius:10px}
     #empty-state{display:none;padding:26px;text-align:center;color:#69758c;background:#fff;border-radius:10px}
+    .scenario-intro{color:#56637b;line-height:1.55}.case-table-wrap{overflow:auto;background:#fff;border:1px solid #e0e6f0;border-radius:12px;box-shadow:0 3px 12px #1720330b}
+    .case-table{border-collapse:collapse;width:100%;min-width:1000px;table-layout:fixed;font-size:12px}.case-table th{position:sticky;top:0;background:#eaf0f8;color:#35415a;text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.04em}
+    .case-table th:nth-child(1){width:12%}.case-table th:nth-child(2){width:11%}.case-table th:nth-child(3){width:18%}.case-table th:nth-child(4){width:9%}.case-table th:nth-child(5){width:19%}.case-table th:nth-child(6){width:8%}.case-table th:nth-child(7){width:13%}.case-table th:nth-child(8){width:10%}
+    .case-table th,.case-table td{padding:9px;border-bottom:1px solid #e6ebf2;vertical-align:top;overflow-wrap:anywhere}.case-table tbody tr:last-child td{border-bottom:0}
+    .cell-subtitle{display:block;color:#69758c;font-size:12px;margin-top:4px}.field-chip{display:inline-block;background:#eef2f8;border-radius:5px;padding:4px 6px;margin:2px;white-space:normal}.mapped-fields{margin-top:5px}
+    .negative-badge{display:inline-block;border-radius:12px;padding:4px 8px;font-size:11px;font-weight:700}.is-negative{background:#fff0c2;color:#8a5a00}.is-positive{background:#dcecff;color:#1c5792}
+    .expected-result summary,.failure-details summary{cursor:pointer;color:#175ea8;font-weight:600}.expected-result p{max-width:320px;line-height:1.5}.failure-details{min-width:150px;max-width:300px}.failure-in-cell{margin-top:6px}
+    .screenshot-link{display:inline-block;padding:7px 9px;border-radius:6px;background:#e5f4f0;color:#08734a;text-decoration:none;font-weight:650}
+    .case-pdf-screenshots{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
+    .pdf-evidence{display:flex;align-items:flex-start;gap:18px;margin:20px 0;padding:18px;background:#fff;border:1px solid #e0e6f0;border-radius:12px}.pdf-evidence img{max-width:260px;max-height:300px;object-fit:contain;border:1px solid #dce3ed;border-radius:6px;background:#fff}.pdf-evidence p{color:#66728a;font-size:13px}
+    .technical-results{margin-top:24px;background:#fff;border:1px solid #e0e6f0;border-radius:12px;padding:16px}.technical-results>summary{cursor:pointer;font-weight:700}
     @media(max-width:600px){header{padding:22px 18px}.container{padding:0 12px}.test-summary{align-items:flex-start}.test-duration{display:none}.step-heading{display:block}.step-meta{display:block;margin-top:3px}}
   </style>
 </head>
 <body>
   <header>
-    <h1>Playwright Data Validation</h1>
+    <h1>Claims Letter Validation - Stakeholder Report</h1>
     <p>Execution report · ${escapeHtml(run.startTime.toLocaleString())} · ${formatDuration(run.duration)}</p>
     <span class="run-status ${statusClass}">${escapeHtml(run.status)}</span>
   </header>
   <main class="container">
     <section class="stats" aria-label="Run summary">
-      <div class="stat"><strong>${tests.length}</strong><span>Total tests</span></div>
-      <div class="stat"><strong>${stats.passed}</strong><span>Passed</span></div>
-      <div class="stat"><strong>${stats.failed}</strong><span>Failed</span></div>
-      <div class="stat"><strong>${stats.flaky}</strong><span>Flaky</span></div>
-      <div class="stat"><strong>${stats.skipped}</strong><span>Skipped</span></div>
-      <div class="stat"><strong>${stats.expectedFailures}</strong><span>Expected failures</span></div>
+      <div class="stat"><strong>${scenarioTests.length}</strong><span>Scenario cases</span></div>
+      <div class="stat"><strong>${scenarioStats.passed}</strong><span>Scenario cases passed</span></div>
+      <div class="stat"><strong>${scenarioStats.failed}</strong><span>Scenario cases failed</span></div>
+      <div class="stat"><strong>${scenarioStats.negative}</strong><span>Negative scenarios</span></div>
+      <div class="stat"><strong>${technicalTests.length}</strong><span>Technical checks</span></div>
     </section>
     ${renderedErrors}
-    <div class="toolbar">
-      <input id="search" type="search" placeholder="Search tests, steps, or file names" aria-label="Search tests">
-      <select id="status-filter" aria-label="Filter by status">
-        <option value="all">All statuses</option><option value="passed">Passed</option>
-        <option value="failed">Failed</option><option value="flaky">Flaky</option>
-        <option value="skipped">Skipped</option><option value="expected-failure">Expected failures</option>
-      </select>
-    </div>
-    <section class="test-list" id="test-list">${renderedTests}</section>
-    <div id="empty-state">No tests match this filter.</div>
+    <section class="pdf-evidence" id="pdf-mapping-evidence">
+      <div><h2>${screenshotTitle}</h2>${screenshotMarkup}</div>
+      <p>${screenshotDescription}</p>
+    </section>
+    <section aria-labelledby="case-results-heading">
+      <h2 id="case-results-heading">Test case results</h2>
+      <p class="scenario-intro">Each row shows the template and product scenario, business rule, fields covered, expected behavior, positive or negative coverage, execution status, and any failed field IDs.</p>
+      <div class="case-table-wrap"><table class="case-table">
+        <thead><tr><th>Test case / scenario</th><th>Template / product</th><th>Business rule / fields mapped</th><th>Coverage</th><th>Expected result and input</th><th>Pass / fail</th><th>Failed field(s) / details</th><th>Failed PDF screenshot(s)</th></tr></thead>
+        <tbody>${renderedCases || '<tr><td colspan="8">No Excel-driven test cases were recorded in this run.</td></tr>'}</tbody>
+      </table></div>
+    </section>
+    ${technicalSection}
   </main>
   <script>
     const cards = [...document.querySelectorAll('.test-card')];
     const search = document.querySelector('#search');
     const status = document.querySelector('#status-filter');
     const empty = document.querySelector('#empty-state');
-    function filterTests() {
-      const query = search.value.trim().toLowerCase();
-      const selectedStatus = status.value;
-      let visible = 0;
-      for (const card of cards) {
-        const matches = card.dataset.title.includes(query) &&
-          (selectedStatus === 'all' || card.dataset.status === selectedStatus);
-        card.hidden = !matches;
-        if (matches) visible += 1;
+    if (search && status && empty) {
+      function filterTests() {
+        const query = search.value.trim().toLowerCase();
+        const selectedStatus = status.value;
+        let visible = 0;
+        for (const card of cards) {
+          const matches = card.dataset.title.includes(query) &&
+            (selectedStatus === 'all' || card.dataset.status === selectedStatus);
+          card.hidden = !matches;
+          if (matches) visible += 1;
+        }
+        empty.style.display = visible ? 'none' : 'block';
       }
-      empty.style.display = visible ? 'none' : 'block';
+      search.addEventListener('input', filterTests);
+      status.addEventListener('change', filterTests);
     }
-    search.addEventListener('input', filterTests);
-    status.addEventListener('change', filterTests);
   </script>
 </body>
 </html>`;
