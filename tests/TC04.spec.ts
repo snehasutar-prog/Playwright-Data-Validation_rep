@@ -3,6 +3,8 @@ import {
   getClaimLetterTestCase,
   initializeDataPackValidation,
   selectedDataPackNames,
+  validateExcelMappings,
+  validateFieldsAndRules,
   validateClaimLetterTestCase,
 } from '../utils/claimLetterValidation';
 import { testCaseCountLimit } from './claim-letter-test-suite';
@@ -14,8 +16,15 @@ if (testCaseCountLimit === 'all' || testCaseCountLimit >= 4) {
         await initializeDataPackValidation(dataPackName);
       });
 
-      test('Validates testcase TC04 from Test_Cases.xlsx', async ({}, testInfo) => {
+      test('Validates fields, rules, and testcase TC04 from Test_Cases.xlsx', async ({}, testInfo) => {
         const testCase = getClaimLetterTestCase(dataPackName, 'TC04');
+        await test.step(
+          'Validate workbook mappings, fields, rules, and claim letter PDF data',
+          async () => {
+            validateExcelMappings(dataPackName);
+            await validateFieldsAndRules(dataPackName);
+          },
+        );
         await validateClaimLetterTestCase(testCase, testInfo, dataPackName);
       });
     });

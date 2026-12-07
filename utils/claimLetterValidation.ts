@@ -627,30 +627,39 @@ export function validateExcelMappings(dataPackName: string): void {
 }
 
 export async function validateFieldsAndRules(dataPackName: string): Promise<void> {
-  const { fields, rules, xml, pdfText } = getValidationData(dataPackName);
+  const { fields, rules, xml, testCasePdfs } = getValidationData(dataPackName);
 
   for (const field of fields) {
-    await test.step(`${field.id} ${field.name}: XML and PDF value`, async () => {
-      try {
-        const xmlValue = readXmlField(xml, field);
-        expect
-          .soft(xmlValue, `${field.id} XML value at ${field.xpath}`)
-          .toBe(field.xmlValue);
+    await test.step(
+      `${field.id} ${field.name} (${field.xpath}): XML and claim-letter PDF value`,
+      async () => {
+        try {
+          expect.soft(field.id, 'Field ID in Data_Fields.xlsx').not.toBe('');
+          expect.soft(field.name, `${field.id} field name in Data_Fields.xlsx`).not.toBe('');
+          expect.soft(field.xpath, `${field.id} XPath in Data_Fields.xlsx`).not.toBe('');
 
-        if (field.printedAs !== '-') {
+          const xmlValue = readXmlField(xml, field);
           expect
-            .soft(
-              pdfText,
-              `${field.id} printed value in Scriptura PDF "${field.printedAs}"`,
-            )
-            .toContain(field.printedAs);
+            .soft(xmlValue, `${field.id} XML value at ${field.xpath}`)
+            .toBe(field.xmlValue);
+
+          if (field.printedAs !== '-') {
+            for (const pdf of testCasePdfs) {
+              expect
+                .soft(
+                  pdf.text,
+                  `${field.id} printed value in ${pdf.label} "${field.printedAs}"`,
+                )
+                .toContain(field.printedAs);
+            }
+          }
+        } catch (error) {
+          expect
+            .soft(error instanceof Error ? error.message : String(error))
+            .toBe('');
         }
-      } catch (error) {
-        expect
-          .soft(error instanceof Error ? error.message : String(error))
-          .toBe('');
-      }
-    });
+      },
+    );
   }
 
   for (const rule of rules) {

@@ -17,10 +17,15 @@ if (testCaseCountLimit === 'all' || testCaseCountLimit >= 1) {
         await initializeDataPackValidation(dataPackName);
       });
 
-      test('Validates testcase TC01 from Test_Cases.xlsx', async ({}, testInfo) => {
+      test('Validates TC01 fields, rules, and claim letter PDF data', async ({}, testInfo) => {
         const testCase = getClaimLetterTestCase(dataPackName, 'TC01');
-        await validateExcelMappings(dataPackName);
-        await validateFieldsAndRules(dataPackName);
+        await test.step(
+          'Validate workbook mappings, fields, rules, and claim letter PDF data',
+          async () => {
+            validateExcelMappings(dataPackName);
+            await validateFieldsAndRules(dataPackName);
+          },
+        );
         await validateClaimLetterTestCase(testCase, testInfo, dataPackName);
       });
     });
