@@ -87,6 +87,25 @@ interface ClaimLetterCaseData {
   negative: boolean;
 }
 
+interface FunctionalDifferenceData {
+  testCaseId: string;
+  ruleId: string;
+  ruleName: string;
+  expectedResult: string;
+  expectedRuleResult?: 'TRUE' | 'FALSE';
+  actualRuleResult?: 'TRUE' | 'FALSE';
+  expectedOutputText?: string;
+  expectedOutputPdfMatches: Record<string, boolean>;
+  fields: Array<{
+    id: string;
+    name: string;
+    expectedXmlValue: string;
+    actualXmlValue: string;
+    expectedPrintedText: string;
+    pdfMatches: Record<string, boolean>;
+  }>;
+}
+
 interface TestRecord {
   test: TestCase;
   attempts: PendingAttempt[];
@@ -392,6 +411,48 @@ function renderCasePdfScreenshots(test: ReportTest, data: ClaimLetterCaseData): 
     .join('')}</div>`;
 }
 
+function functionalDifference(test: ReportTest): FunctionalDifferenceData | undefined {
+  const annotation = test.annotations.find(
+    (item) => item.type === 'functional-difference',
+  );
+  if (!annotation?.description) return undefined;
+
+  try {
+    return JSON.parse(annotation.description) as FunctionalDifferenceData;
+  } catch {
+    return undefined;
+  }
+}
+
+function renderFunctionalDifference(test: ReportTest): string {
+  const difference = functionalDifference(test);
+  if (!difference) return '';
+
+  const ruleMismatch =
+    difference.expectedRuleResult !== undefined &&
+    difference.actualRuleResult !== undefined &&
+    difference.expectedRuleResult !== difference.actualRuleResult;
+  const fieldRows = difference.fields
+    .map((field) => {
+      const xmlMismatch =
+        field.expectedXmlValue !== field.actualXmlValue;
+      const pdfMismatch = Object.values(field.pdfMatches).some(
+        (matched) => !matched,
+      );
+      if (!xmlMismatch && !pdfMismatch) return '';
+      return `<tr><td>${escapeHtml(field.id)} · ${escapeHtml(field.name)}</td><td>XML: ${escapeHtml(field.expectedXmlValue)} / PDF: ${escapeHtml(field.expectedPrintedText)}</td><td>XML: ${escapeHtml(field.actualXmlValue)} / PDF match: ${pdfMismatch ? 'NO' : 'YES'}</td></tr>`;
+    })
+    .join('');
+  const outputRows = difference.expectedOutputText
+    ? Object.entries(difference.expectedOutputPdfMatches)
+        .map(([pdfLabel, matched]) => `<tr><td>Expected output</td><td>${escapeHtml(difference.expectedOutputText ?? '')}</td><td>${escapeHtml(pdfLabel)}: ${matched ? 'Found' : 'Not found'}</td></tr>`)
+        .join('')
+    : '';
+  if (!ruleMismatch && !fieldRows && !outputRows) return '';
+
+  return `<details class="functional-difference"><summary>Expected vs actual</summary><table><thead><tr><th>Check</th><th>Expected</th><th>Actual / Difference</th></tr></thead><tbody>${ruleMismatch ? `<tr><td>Business rule ${escapeHtml(difference.ruleId)}</td><td>${escapeHtml(difference.expectedRuleResult ?? 'N/A')}</td><td>${escapeHtml(difference.actualRuleResult ?? 'N/A')}</td></tr>` : ''}${fieldRows}${outputRows}</tbody></table></details>`;
+}
+
 function renderClaimLetterCaseRow(test: ReportTest): string {
   const data = claimLetterCase(test);
   if (!data) return '';
@@ -412,7 +473,7 @@ function renderClaimLetterCaseRow(test: ReportTest): string {
     <td><span class="negative-badge ${data.negative ? 'is-negative' : 'is-positive'}">${data.negative ? 'Negative' : 'Positive'}</span></td>
     <td><details class="expected-result"><summary>Expected behavior</summary><p>${escapeHtml(data.expectedResult)}</p><p><strong>Input scenario:</strong> ${escapeHtml(data.testData)}</p></details></td>
     <td><span class="status status-${status}">${status.replace('-', ' ')}</span></td>
-    <td>${failedFields(test, data)}${errors.length ? `<div class="failure-in-cell">${failureDetails}</div>` : ''}</td>
+    <td>${failedFields(test, data)}${renderFunctionalDifference(test)}${errors.length ? `<div class="failure-in-cell">${failureDetails}</div>` : ''}</td>
     <td>${renderCasePdfScreenshots(test, data)}</td>
   </tr>`;
 }
@@ -499,7 +560,7 @@ function renderReport(
     .case-table th,.case-table td{padding:9px;border-bottom:1px solid #e6ebf2;vertical-align:top;overflow-wrap:anywhere}.case-table tbody tr:last-child td{border-bottom:0}
     .cell-subtitle{display:block;color:#69758c;font-size:12px;margin-top:4px}.field-chip{display:inline-block;background:#eef2f8;border-radius:5px;padding:4px 6px;margin:2px;white-space:normal}.mapped-fields{margin-top:5px}
     .negative-badge{display:inline-block;border-radius:12px;padding:4px 8px;font-size:11px;font-weight:700}.is-negative{background:#fff0c2;color:#8a5a00}.is-positive{background:#dcecff;color:#1c5792}
-    .expected-result summary,.failure-details summary{cursor:pointer;color:#175ea8;font-weight:600}.expected-result p{max-width:320px;line-height:1.5}.failure-details{min-width:150px;max-width:300px}.failure-in-cell{margin-top:6px}
+    .expected-result summary,.failure-details summary,.functional-difference summary{cursor:pointer;color:#175ea8;font-weight:600}.expected-result p{max-width:320px;line-height:1.5}.failure-details{min-width:150px;max-width:300px}.failure-in-cell{margin-top:6px}.functional-difference{margin-top:8px}.functional-difference table{width:100%;border-collapse:collapse;margin-top:6px}.functional-difference th,.functional-difference td{border:1px solid #d9dee7;padding:5px;text-align:left;vertical-align:top;font-size:12px}
     .screenshot-link{display:inline-block;padding:7px 9px;border-radius:6px;background:#e5f4f0;color:#08734a;text-decoration:none;font-weight:650}
     .case-pdf-screenshots{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
     .pdf-evidence{display:flex;align-items:flex-start;gap:18px;margin:20px 0;padding:18px;background:#fff;border:1px solid #e0e6f0;border-radius:12px}.pdf-evidence img{max-width:260px;max-height:300px;object-fit:contain;border:1px solid #dce3ed;border-radius:6px;background:#fff}.pdf-evidence p{color:#66728a;font-size:13px}
@@ -528,7 +589,7 @@ function renderReport(
     </section>
     <section aria-labelledby="case-results-heading">
       <h2 id="case-results-heading">Test case results</h2>
-      <p class="scenario-intro">Each row shows the template and product scenario, business rule, fields covered, expected behavior, positive or negative coverage, execution status, and any failed field IDs.</p>
+      <p class="scenario-intro">Functional scope: requirements/workbook compliance, rule behavior, positive and negative branches, XML and PDF input/output accuracy, workbook/XML/PDF integration consistency, and expected-versus-actual mismatch reporting. Each row shows the template and product scenario, business rule, fields covered, expected behavior, positive or negative coverage, execution status, and failed values.</p>
       <div class="case-table-wrap"><table class="case-table">
         <thead><tr><th>Test case / scenario</th><th>Template / product</th><th>Business rule / fields mapped</th><th>Coverage</th><th>Expected result and input</th><th>Pass / fail</th><th>Failed field(s) / details</th><th>Failed PDF screenshot(s)</th></tr></thead>
         <tbody>${renderedCases || '<tr><td colspan="8">No Excel-driven test cases were recorded in this run.</td></tr>'}</tbody>

@@ -12,6 +12,7 @@ import {
   selectedDataPackNames,
   validateExcelMappings,
   validateFieldsAndRules,
+  validateClaimLetterTestCase,
   validatePdfComparison,
 } from '../utils/claimLetterValidation';
 import { loadRuleBranchScenarios } from '../utils/ruleBranchScenarios';
@@ -79,7 +80,7 @@ for (const dataPackName of selectedDataPackNames) {
       }
     });
 
-    test('Validates every workbook test-case row and identifies unavailable variants', async () => {
+    test('Validates every executable workbook test-case row', async ({}, testInfo) => {
       const testCasesPath = resolve(__dirname, '..', 'test_data', 'Test_Cases.xlsx');
       const testCases = await extractClaimLetterTestCases(testCasesPath);
       const projectRoot = resolve(__dirname, '..');
@@ -88,6 +89,9 @@ for (const dataPackName of selectedDataPackNames) {
         resolve(packRoot, 'Data_Fields.xlsx'),
         resolve(packRoot, 'Business_Rules.xlsx'),
       );
+
+      const ids = testCases.map((testCase) => testCase.id);
+      expect(new Set(ids).size, 'Test Case IDs must be unique').toBe(ids.length);
 
       for (const testCase of testCases) {
         await test.step(`${testCase.id} ${testCase.templateId}`, async () => {
@@ -105,6 +109,7 @@ for (const dataPackName of selectedDataPackNames) {
             throw new Error(`${testCase.id} does not define an explicit true/false business-rule outcome.`);
           }
 
+          await validateClaimLetterTestCase(testCase, testInfo, dataPackName);
         });
       }
     });

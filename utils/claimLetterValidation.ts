@@ -410,6 +410,17 @@ export async function validateClaimLetterTestCase(
 ): Promise<void> {
   const data = getValidationData(dataPackName);
   const { fields, rules } = data;
+  let actualRuleResult: boolean | undefined;
+  const fieldResults: Array<{
+    id: string;
+    name: string;
+    expectedXmlValue: string;
+    actualXmlValue: string;
+    expectedPrintedText: string;
+    pdfMatches: Record<string, boolean>;
+  }> = [];
+  let expectedOutputText: string | undefined;
+  const expectedOutputPdfMatches: Record<string, boolean> = {};
   testInfo.annotations.push({
     type: 'claim-letter-test-case',
     description: JSON.stringify({
@@ -455,13 +466,23 @@ export async function validateClaimLetterTestCase(
 
         const xmlValue = readXmlField(data.xml, field);
         expect.soft(xmlValue, `${testCase.id} ${fieldId} XML value`).toBe(field.xmlValue);
+        const pdfMatches: Record<string, boolean> = {};
         if (field.printedAs !== '-') {
           for (const pdf of data.testCasePdfs) {
+            pdfMatches[pdf.label] = pdf.text.includes(field.printedAs);
             expect
               .soft(pdf.text, `${testCase.id} ${fieldId} printed value in ${pdf.label}`)
               .toContain(field.printedAs);
           }
         }
+        fieldResults.push({
+          id: fieldId,
+          name: field.name,
+          expectedXmlValue: field.xmlValue,
+          actualXmlValue: xmlValue,
+          expectedPrintedText: field.printedAs,
+          pdfMatches,
+        });
       }
 
       expect
@@ -478,11 +499,16 @@ export async function validateClaimLetterTestCase(
       if (!expectedRuleResultMatch) return;
 
       const expectedRuleResult = expectedRuleResultMatch[1].toUpperCase() === 'TRUE';
-      const actualRuleResult = evaluateBusinessRule(data.xml, rule);
+      actualRuleResult = evaluateBusinessRule(data.xml, rule);
       expect
         .soft(actualRuleResult, `${testCase.id} ${rule.id} XPath result`)
         .toBe(expectedRuleResult);
+      expectedOutputText = getQuotedText(testCase.expectedResult);
       for (const pdf of data.testCasePdfs) {
+        if (expectedOutputText) {
+          expectedOutputPdfMatches[pdf.label] =
+            pdf.text.includes(expectedOutputText);
+        }
         assertTestCasePdfOutcome(
           testCase,
           rule,
@@ -498,6 +524,34 @@ export async function validateClaimLetterTestCase(
   try {
     await validationStep;
   } finally {
+    const expectedRuleMatch = testCase.expectedResult.match(
+      /business rule is\s+(true|false)\b/i,
+    );
+    const functionalDifference = {
+      testCaseId: testCase.id,
+      templateId: testCase.templateId,
+      ruleId: testCase.ruleId,
+      ruleName: testCase.ruleName,
+      product: testCase.product,
+      expectedResult: testCase.expectedResult,
+      expectedRuleResult: expectedRuleMatch
+        ? expectedRuleMatch[1].toUpperCase()
+        : undefined,
+      actualRuleResult: actualRuleResult === undefined
+        ? undefined
+        : actualRuleResult ? 'TRUE' : 'FALSE',
+      expectedOutputText,
+      expectedOutputPdfMatches,
+      fields: fieldResults,
+    };
+    testInfo.annotations.push({
+      type: 'functional-difference',
+      description: JSON.stringify(functionalDifference),
+    });
+    await testInfo.attach(`${testCase.id}-functional-result.json`, {
+      body: JSON.stringify(functionalDifference, null, 2),
+      contentType: 'application/json',
+    });
     if (testInfo.errors.length > 0) {
       await attachFailedTestCasePdfScreenshots(testCase, data, testInfo);
     }
