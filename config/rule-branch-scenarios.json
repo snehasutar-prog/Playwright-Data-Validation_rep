@@ -1,0 +1,15 @@
+[
+  { "ruleId": "R01", "xpath": "/GetClaimResponse/BusinessData/Claim/brand", "trueValue": "CareSure", "falseValue": "HomeSure" },
+  { "ruleId": "R02", "xpath": "/GetClaimResponse/BusinessData/Claim/insured/title", "trueValue": "Ms", "falseValue": "" },
+  { "ruleId": "R03", "xpath": "/GetClaimResponse/BusinessData/Claim/lossType", "trueValue": "Motor", "falseValue": "Home" },
+  { "ruleId": "R04", "xpath": "/GetClaimResponse/BusinessData/Claim/liability/decision", "trueValue": "Accepted", "falseValue": "Partial" },
+  { "ruleId": "R05", "xpath": "/GetClaimResponse/BusinessData/Claim/liability/decision", "trueValue": "Partial", "falseValue": "Accepted" },
+  { "ruleId": "R06", "xpath": "/GetClaimResponse/BusinessData/Claim/policy/excess", "trueValue": "750.00", "falseValue": "0.00" },
+  { "ruleId": "R07", "xpath": "/GetClaimResponse/BusinessData/Claim/settlement/paymentMethod", "trueValue": "BACS", "falseValue": "Cheque" },
+  { "ruleId": "R08", "xpath": "/GetClaimResponse/BusinessData/Claim/settlement/paymentMethod", "trueValue": "Cheque", "falseValue": "BACS" },
+  { "ruleId": "R09", "xpath": "/GetClaimResponse/BusinessData/Claim/settlement/payableAmount", "trueValue": "12000.00", "falseValue": "9645.00" },
+  { "ruleId": "R10", "xpath": "/GetClaimResponse/BusinessData/Claim/injuries/sustained", "trueValue": "true", "falseValue": "false" },
+  { "ruleId": "R11", "xpath": "/GetClaimResponse/BusinessData/Claim/thirdParty/@present", "trueValue": "true", "falseValue": "false" },
+  { "ruleId": "R12", "xpath": "/GetClaimResponse/BusinessData/Claim/insured/preferredLanguage", "trueValue": "HI", "falseValue": "EN" },
+  { "ruleId": "R13", "xpath": "/GetClaimResponse/BusinessData/Claim/daysOpen", "trueValue": "70", "falseValue": "20" }
+]
