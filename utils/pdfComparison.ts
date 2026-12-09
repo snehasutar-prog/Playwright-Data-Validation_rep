@@ -6,6 +6,18 @@ export interface PdfPageText {
   text: string;
   width: number;
   height: number;
+  textItems: PdfPositionedText[];
+}
+
+export interface PdfPositionedText {
+  text: string;
+  x: number;
+  y: number;
+}
+
+export interface PdfTextLine {
+  text: string;
+  y: number;
 }
 
 export interface PdfDifference {
@@ -39,9 +51,17 @@ export async function extractPdfPages(path: string): Promise<PdfPageText[]> {
     for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber += 1) {
       const page = await document.getPage(pageNumber);
       const content = await page.getTextContent();
-      const text = content.items
-        .map((item) => ('str' in item ? item.str : ''))
-        .filter(Boolean)
+      const textItems = content.items
+        .flatMap((item): PdfPositionedText[] => {
+          if (!('str' in item) || !item.str) return [];
+          return [{
+            text: item.str,
+            x: item.transform[4],
+            y: item.transform[5],
+          }];
+        });
+      const text = textItems
+        .map((item) => item.text)
         .join(' ')
         .replace(/\s+/g, ' ')
         .trim();
@@ -52,6 +72,7 @@ export async function extractPdfPages(path: string): Promise<PdfPageText[]> {
         text,
         width: Math.round(x2 - x1),
         height: Math.round(y2 - y1),
+        textItems,
       });
     }
 
@@ -59,6 +80,31 @@ export async function extractPdfPages(path: string): Promise<PdfPageText[]> {
   } finally {
     await loadingTask.destroy();
   }
+}
+
+export function getPdfTextLines(page: PdfPageText): PdfTextLine[] {
+  const lines: Array<{ y: number; items: PdfPositionedText[] }> = [];
+  for (const item of page.textItems) {
+    const line = lines.find((candidate) => Math.abs(candidate.y - item.y) <= 2);
+    if (line) {
+      line.items.push(item);
+    } else {
+      lines.push({ y: item.y, items: [item] });
+    }
+  }
+
+  return lines
+    .map((line) => ({
+      y: line.y,
+      text: line.items
+        .sort((left, right) => left.x - right.x)
+        .map((item) => item.text)
+        .join(' ')
+        .replace(/\s+/g, ' ')
+        .trim(),
+    }))
+    .filter((line) => line.text.length > 0)
+    .sort((left, right) => right.y - left.y);
 }
 
 function wordCounts(text: string): Map<string, number> {

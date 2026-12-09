@@ -95,14 +95,20 @@ interface FunctionalDifferenceData {
   expectedRuleResult?: 'TRUE' | 'FALSE';
   actualRuleResult?: 'TRUE' | 'FALSE';
   expectedOutputText?: string;
+  expectedOutputLocation?: string;
   expectedOutputPdfMatches: Record<string, boolean>;
+  expectedOutputPdfPages: Record<string, number[]>;
+  expectedOutputPdfOccurrences: Record<string, number>;
   fields: Array<{
     id: string;
     name: string;
+    fieldExists: boolean;
+    mappingsMatch: boolean;
     expectedXmlValue: string;
     actualXmlValue: string;
     expectedPrintedText: string;
     pdfMatches: Record<string, boolean>;
+    pdfOccurrences: Record<string, number>;
   }>;
 }
 
@@ -293,27 +299,30 @@ function renderTest(test: ReportTest): string {
 }
 
 function claimLetterCase(test: ReportTest): ClaimLetterCaseData | undefined {
-  const annotation = test.annotations.find(
-    (item) => item.type === 'claim-letter-test-case',
-  );
-  if (!annotation?.description) return undefined;
+  return claimLetterCases(test)[0];
+}
 
-  const data = JSON.parse(annotation.description) as Partial<ClaimLetterCaseData>;
-  if (
-    typeof data.id !== 'string' ||
-    typeof data.templateId !== 'string' ||
-    typeof data.templateName !== 'string' ||
-    typeof data.ruleId !== 'string' ||
-    typeof data.ruleName !== 'string' ||
-    !Array.isArray(data.fields) ||
-    typeof data.product !== 'string' ||
-    typeof data.testData !== 'string' ||
-    typeof data.expectedResult !== 'string' ||
-    typeof data.negative !== 'boolean'
-  ) {
-    throw new Error(`Invalid claim-letter report metadata for "${test.title}".`);
-  }
-  return data as ClaimLetterCaseData;
+function claimLetterCases(test: ReportTest): ClaimLetterCaseData[] {
+  return test.annotations
+    .filter((item) => item.type === 'claim-letter-test-case' && item.description)
+    .map((annotation) => {
+      const data = JSON.parse(annotation.description!) as Partial<ClaimLetterCaseData>;
+      if (
+        typeof data.id !== 'string' ||
+        typeof data.templateId !== 'string' ||
+        typeof data.templateName !== 'string' ||
+        typeof data.ruleId !== 'string' ||
+        typeof data.ruleName !== 'string' ||
+        !Array.isArray(data.fields) ||
+        typeof data.product !== 'string' ||
+        typeof data.testData !== 'string' ||
+        typeof data.expectedResult !== 'string' ||
+        typeof data.negative !== 'boolean'
+      ) {
+        throw new Error(`Invalid claim-letter report metadata for "${test.title}".`);
+      }
+      return data as ClaimLetterCaseData;
+    });
 }
 
 function findAttachment(
@@ -362,120 +371,180 @@ function findFirstTestCasePdfScreenshot(
   return undefined;
 }
 
-function failedFields(test: ReportTest, data: ClaimLetterCaseData): string {
-  const errors = test.attempts.flatMap((attempt) => attempt.errors).join('\n');
-  const failedIds = new Set(errors.match(/\bF\d{2}\b/g) ?? []);
-  const matches = data.fields.filter((field) => failedIds.has(field.id));
-  const unknownIds = [...failedIds].filter(
-    (id) => !data.fields.some((field) => field.id === id),
-  );
-  const names = [
-    ...matches.map((field) => `${field.id} - ${field.name}`),
-    ...unknownIds,
-  ];
-
-  if (names.length) return names.map(escapeHtml).join('<br>');
-  return outcomeClass(test) === 'failed'
-    ? 'No field ID identified; see failure details'
-    : '—';
-}
-
-function renderCasePdfScreenshots(test: ReportTest, data: ClaimLetterCaseData): string {
-  const screenshots = test.attempts
-    .flatMap((attempt) => attempt.attachments)
-    .filter(
-      (attachment) =>
-        attachment.name.startsWith(`${data.id}-`) &&
-        attachment.name.endsWith('-pdf-screenshot.png'),
-    );
-
-  if (screenshots.length === 0) {
-    return outcomeClass(test) === 'failed'
-      ? 'Failed PDF screenshot unavailable'
-      : '—';
-  }
-
-  return `<div class="case-pdf-screenshots">${screenshots
-    .map((attachment) => {
-      const sourceName = attachment.name
-        .slice(data.id.length + 1)
-        .replace(/-pdf-screenshot\.png$/i, '')
-        .replace(/-/g, ' ');
-      const label = escapeHtml(sourceName);
-      if (attachment.error || !attachment.dataUrl) {
-        return `<span class="attachment-error">${label}: ${escapeHtml(attachment.error ?? 'Screenshot data is unavailable.')}</span>`;
+function functionalDifferences(test: ReportTest): FunctionalDifferenceData[] {
+  return test.annotations
+    .filter((item) => item.type === 'functional-difference' && item.description)
+    .flatMap((annotation) => {
+      try {
+        return [JSON.parse(annotation.description!) as FunctionalDifferenceData];
+      } catch {
+        return [];
       }
-
-      return `<a class="screenshot-link" href="${attachment.dataUrl}" target="_blank" rel="noreferrer">View ${label}</a>`;
-    })
-    .join('')}</div>`;
+    });
 }
 
-function functionalDifference(test: ReportTest): FunctionalDifferenceData | undefined {
-  const annotation = test.annotations.find(
-    (item) => item.type === 'functional-difference',
+interface ScenarioReportEntry {
+  test: ReportTest;
+  data: ClaimLetterCaseData;
+  difference?: FunctionalDifferenceData;
+}
+
+function fieldValidationPassed(
+  difference: FunctionalDifferenceData | undefined,
+  fieldId: string,
+): boolean {
+  const field = difference?.fields.find((item) => item.id === fieldId);
+  const ruleMatches =
+    difference?.expectedRuleResult !== undefined &&
+    difference.actualRuleResult === difference.expectedRuleResult;
+  const outputMatches = difference
+    ? Object.values(difference.expectedOutputPdfMatches)
+    : [];
+  return Boolean(
+    field &&
+      field.fieldExists &&
+      field.mappingsMatch &&
+      field.expectedXmlValue === field.actualXmlValue &&
+      Object.values(field.pdfMatches).every(Boolean) &&
+      ruleMatches &&
+      outputMatches.length > 0 &&
+      outputMatches.every(Boolean),
   );
-  if (!annotation?.description) return undefined;
+}
 
-  try {
-    return JSON.parse(annotation.description) as FunctionalDifferenceData;
-  } catch {
-    return undefined;
+function scenarioPassed(entry: ScenarioReportEntry): boolean {
+  return (
+    entry.data.fields.length > 0 &&
+    entry.data.fields.every((field) =>
+      fieldValidationPassed(entry.difference, field.id),
+    )
+  );
+}
+
+function scenarioReportEntries(tests: ReportTest[]): ScenarioReportEntry[] {
+  const entries = new Map<string, ScenarioReportEntry>();
+
+  for (const test of tests) {
+    const differences = functionalDifferences(test);
+    for (const data of claimLetterCases(test)) {
+      const difference = differences.find((item) => item.testCaseId === data.id);
+      const entry = { test, data, difference };
+      const dataPackName = test.titlePath[0]?.split(' - ')[0] ?? '';
+      const key = `${dataPackName}:${data.id}`;
+      const previous = entries.get(key);
+      if (
+        !previous ||
+        (!previous.difference && difference) ||
+        (!scenarioPassed(previous) && scenarioPassed(entry))
+      ) {
+        entries.set(key, entry);
+      }
+    }
   }
+
+  return [...entries.values()];
 }
 
-function renderFunctionalDifference(test: ReportTest): string {
-  const difference = functionalDifference(test);
-  if (!difference) return '';
-
-  const ruleMismatch =
-    difference.expectedRuleResult !== undefined &&
-    difference.actualRuleResult !== undefined &&
-    difference.expectedRuleResult !== difference.actualRuleResult;
-  const fieldRows = difference.fields
-    .map((field) => {
-      const xmlMismatch =
-        field.expectedXmlValue !== field.actualXmlValue;
-      const pdfMismatch = Object.values(field.pdfMatches).some(
-        (matched) => !matched,
-      );
-      if (!xmlMismatch && !pdfMismatch) return '';
-      return `<tr><td>${escapeHtml(field.id)} · ${escapeHtml(field.name)}</td><td>XML: ${escapeHtml(field.expectedXmlValue)} / PDF: ${escapeHtml(field.expectedPrintedText)}</td><td>XML: ${escapeHtml(field.actualXmlValue)} / PDF match: ${pdfMismatch ? 'NO' : 'YES'}</td></tr>`;
-    })
-    .join('');
-  const outputRows = difference.expectedOutputText
-    ? Object.entries(difference.expectedOutputPdfMatches)
-        .map(([pdfLabel, matched]) => `<tr><td>Expected output</td><td>${escapeHtml(difference.expectedOutputText ?? '')}</td><td>${escapeHtml(pdfLabel)}: ${matched ? 'Found' : 'Not found'}</td></tr>`)
-        .join('')
-    : '';
-  if (!ruleMismatch && !fieldRows && !outputRows) return '';
-
-  return `<details class="functional-difference"><summary>Expected vs actual</summary><table><thead><tr><th>Check</th><th>Expected</th><th>Actual / Difference</th></tr></thead><tbody>${ruleMismatch ? `<tr><td>Business rule ${escapeHtml(difference.ruleId)}</td><td>${escapeHtml(difference.expectedRuleResult ?? 'N/A')}</td><td>${escapeHtml(difference.actualRuleResult ?? 'N/A')}</td></tr>` : ''}${fieldRows}${outputRows}</tbody></table></details>`;
+function renderValidationStatus(passed: boolean): string {
+  const status = passed ? 'passed' : 'failed';
+  return `<span class="status status-${status}">${passed ? 'Pass' : 'Fail'}</span>`;
 }
 
-function renderClaimLetterCaseRow(test: ReportTest): string {
-  const data = claimLetterCase(test);
-  if (!data) return '';
+function renderPdfPages(
+  difference: FunctionalDifferenceData | undefined,
+): string {
+  if (!difference) return 'Not recorded';
+  const locations = Object.entries(difference.expectedOutputPdfPages).map(
+    ([label, pages]) => {
+      const position = pages.length
+        ? `Page ${pages.join(', ')}`
+        : difference.expectedOutputPdfMatches[label]
+          ? 'Expected output hidden'
+          : 'Not found';
+      return `<li><strong>${escapeHtml(label)}:</strong> ${escapeHtml(position)}</li>`;
+    },
+  );
+  return locations.length ? `<ul class="pdf-page-list">${locations.join('')}</ul>` : 'Not recorded';
+}
 
-  const status = outcomeClass(test);
-  const errors = test.attempts.flatMap((attempt) => attempt.errors);
-  const failureDetails = errors.length
-    ? `<details class="failure-details"><summary>View failure details</summary>${errors.map((error) => `<pre class="error">${escapeHtml(error)}</pre>`).join('')}</details>`
-    : '—';
-  const fields = data.fields
-    .map((field) => `<span class="field-chip">${escapeHtml(field.id)} · ${escapeHtml(field.name)}</span>`)
-    .join(' ');
+function renderPdfOccurrences(
+  difference: FunctionalDifferenceData | undefined,
+  fieldId: string,
+): string {
+  if (!difference) return 'Not recorded';
+  const location = escapeHtml(difference.expectedOutputLocation ?? 'PDF');
+  const ruleOccurrences = Object.entries(difference.expectedOutputPdfOccurrences).map(
+    ([label, count]) =>
+      `<li><strong>${escapeHtml(label)}:</strong> ${count} ${count === 1 ? 'occurrence' : 'occurrences'}</li>`,
+  );
+  const field = difference.fields.find((item) => item.id === fieldId);
+  const fieldOccurrences =
+    field?.expectedPrintedText && field.expectedPrintedText !== '-'
+      ? Object.entries(field.pdfOccurrences).map(
+          ([label, count]) =>
+            `<li><strong>${escapeHtml(label)}:</strong> ${count} ${count === 1 ? 'occurrence' : 'occurrences'}</li>`,
+        )
+      : [];
+  return `<div><strong>Business-rule output${difference.expectedOutputText ? ` (${escapeHtml(difference.expectedOutputText)})` : ''} · ${location}</strong>${ruleOccurrences.length ? `<ul class="pdf-page-list">${ruleOccurrences.join('')}</ul>` : '<p>Not recorded</p>'}</div><div><strong>Data-field text ${escapeHtml(fieldId)}${field?.expectedPrintedText ? ` (${escapeHtml(field.expectedPrintedText)})` : ''} · ${location}</strong>${fieldOccurrences.length ? `<ul class="pdf-page-list">${fieldOccurrences.join('')}</ul>` : '<p>Not printed or not recorded</p>'}</div>`;
+}
+
+function renderScenarioFieldRow(
+  entry: ScenarioReportEntry,
+  field: ClaimLetterCaseData['fields'][number],
+): string {
+  const { data, difference } = entry;
+  const fieldResult = difference?.fields.find((item) => item.id === field.id);
+  const passed = fieldValidationPassed(difference, field.id);
+  const expectedRule = difference?.expectedRuleResult ?? 'Not recorded';
+  const actualRule = difference?.actualRuleResult ?? 'Not recorded';
+  const pdfFieldResults = fieldResult
+    ? Object.entries(fieldResult.pdfMatches).map(
+        ([label, matched]) => `${label}: ${matched ? 'found' : 'not found'}`,
+      )
+    : [];
+  const outputResults = difference
+    ? Object.entries(difference.expectedOutputPdfMatches).map(
+        ([label, matched]) => `${label}: ${matched ? 'found' : 'not found'}`,
+      )
+    : [];
+  const actualParts = [
+    `Business rule: ${actualRule}`,
+    fieldResult
+      ? `XML value: ${fieldResult.actualXmlValue || 'empty'}`
+      : 'Field result not recorded',
+    ...pdfFieldResults.map((result) => `Printed field: ${result}`),
+    ...outputResults.map((result) => `Expected output: ${result}`),
+  ];
+  const expectedParts = [
+    `<p>${escapeHtml(data.expectedResult)}</p>`,
+    `<p><strong>Rule:</strong> ${escapeHtml(expectedRule)}</p>`,
+    fieldResult
+      ? `<p><strong>Field XML:</strong> ${escapeHtml(fieldResult.expectedXmlValue || 'empty')}</p><p><strong>Printed value:</strong> ${escapeHtml(fieldResult.expectedPrintedText || 'Not applicable')}</p>`
+      : '',
+    difference?.expectedOutputText
+      ? `<p><strong>Expected PDF text:</strong> ${escapeHtml(difference.expectedOutputText)}</p>`
+      : '',
+  ].join('');
 
   return `<tr>
-    <td><strong>${escapeHtml(data.id)}</strong><span class="cell-subtitle">${escapeHtml(data.ruleName)}</span></td>
-    <td><strong>${escapeHtml(data.templateId)}</strong><span class="cell-subtitle">${escapeHtml(data.product)}</span></td>
-    <td><strong>${escapeHtml(data.ruleId)} · ${escapeHtml(data.ruleName)}</strong><div class="mapped-fields">${fields}</div></td>
-    <td><span class="negative-badge ${data.negative ? 'is-negative' : 'is-positive'}">${data.negative ? 'Negative' : 'Positive'}</span></td>
-    <td><details class="expected-result"><summary>Expected behavior</summary><p>${escapeHtml(data.expectedResult)}</p><p><strong>Input scenario:</strong> ${escapeHtml(data.testData)}</p></details></td>
-    <td><span class="status status-${status}">${status.replace('-', ' ')}</span></td>
-    <td>${failedFields(test, data)}${renderFunctionalDifference(test)}${errors.length ? `<div class="failure-in-cell">${failureDetails}</div>` : ''}</td>
-    <td>${renderCasePdfScreenshots(test, data)}</td>
+    <td>${escapeHtml(data.id)}<span class="cell-subtitle">${escapeHtml(data.templateId)} · ${escapeHtml(data.product)}</span></td>
+    <td>${escapeHtml(data.ruleId)}<span class="cell-subtitle">${escapeHtml(data.ruleName)}</span></td>
+    <td>${escapeHtml(field.id)}<span class="cell-subtitle">${escapeHtml(field.name)}</span></td>
+    <td>${expectedParts}</td>
+    <td>${actualParts.map(escapeHtml).join('<br>')}</td>
+    <td>${renderValidationStatus(passed)}</td>
+    <td>${renderPdfOccurrences(difference, field.id)}</td>
+    <td>${renderPdfPages(difference)}</td>
   </tr>`;
+}
+
+function renderClaimLetterCaseRows(entry: ScenarioReportEntry): string {
+  if (entry.data.fields.length === 0) {
+    return `<tr><td>${escapeHtml(entry.data.id)}</td><td>${escapeHtml(entry.data.ruleId)}</td><td>Not listed</td><td>${escapeHtml(entry.data.expectedResult)}</td><td>Field IDs are missing from the test case.</td><td>${renderValidationStatus(false)}</td><td>Not recorded</td><td>Not recorded</td></tr>`;
+  }
+  return entry.data.fields
+    .map((field) => renderScenarioFieldRow(entry, field))
+    .join('');
 }
 
 function renderReport(
@@ -483,15 +552,15 @@ function renderReport(
   run: FullResult,
   globalErrors: string[],
 ): string {
-  const scenarioTests = tests.filter((test) => claimLetterCase(test));
+  const scenarioEntries = scenarioReportEntries(tests);
   const technicalTests = tests.filter((test) => !claimLetterCase(test));
   const scenarioStats = {
-    passed: scenarioTests.filter((test) => outcomeClass(test) === 'passed').length,
-    failed: scenarioTests.filter((test) => outcomeClass(test) === 'failed').length,
-    negative: scenarioTests.filter((test) => claimLetterCase(test)?.negative).length,
+    passed: scenarioEntries.filter(scenarioPassed).length,
+    failed: scenarioEntries.filter((entry) => !scenarioPassed(entry)).length,
+    negative: scenarioEntries.filter((entry) => entry.data.negative).length,
   };
   const statusClass = run.status === 'passed' ? 'passed' : 'failed';
-  const renderedCases = scenarioTests.map(renderClaimLetterCaseRow).join('');
+  const renderedCases = scenarioEntries.map(renderClaimLetterCaseRows).join('');
   const renderedTests = technicalTests.map(renderTest).join('');
   const renderedErrors = globalErrors.length
     ? `<section class="global-errors"><h2>Run-level errors</h2>${globalErrors.map((error) => `<pre class="error">${escapeHtml(error)}</pre>`).join('')}</section>`
@@ -556,9 +625,10 @@ function renderReport(
     #empty-state{display:none;padding:26px;text-align:center;color:#69758c;background:#fff;border-radius:10px}
     .scenario-intro{color:#56637b;line-height:1.55}.case-table-wrap{overflow:auto;background:#fff;border:1px solid #e0e6f0;border-radius:12px;box-shadow:0 3px 12px #1720330b}
     .case-table{border-collapse:collapse;width:100%;min-width:1000px;table-layout:fixed;font-size:12px}.case-table th{position:sticky;top:0;background:#eaf0f8;color:#35415a;text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.04em}
-    .case-table th:nth-child(1){width:12%}.case-table th:nth-child(2){width:11%}.case-table th:nth-child(3){width:18%}.case-table th:nth-child(4){width:9%}.case-table th:nth-child(5){width:19%}.case-table th:nth-child(6){width:8%}.case-table th:nth-child(7){width:13%}.case-table th:nth-child(8){width:10%}
+    .case-table th:nth-child(1){width:8%}.case-table th:nth-child(2){width:10%}.case-table th:nth-child(3){width:8%}.case-table th:nth-child(4){width:22%}.case-table th:nth-child(5){width:22%}.case-table th:nth-child(6){width:7%}.case-table th:nth-child(7){width:13%}.case-table th:nth-child(8){width:10%}
     .case-table th,.case-table td{padding:9px;border-bottom:1px solid #e6ebf2;vertical-align:top;overflow-wrap:anywhere}.case-table tbody tr:last-child td{border-bottom:0}
     .cell-subtitle{display:block;color:#69758c;font-size:12px;margin-top:4px}.field-chip{display:inline-block;background:#eef2f8;border-radius:5px;padding:4px 6px;margin:2px;white-space:normal}.mapped-fields{margin-top:5px}
+    .case-table td p{margin:0 0 6px;line-height:1.45}.case-table td p:last-child{margin-bottom:0}.pdf-page-list{margin:0;padding-left:17px}.pdf-page-list li{margin-bottom:4px}
     .negative-badge{display:inline-block;border-radius:12px;padding:4px 8px;font-size:11px;font-weight:700}.is-negative{background:#fff0c2;color:#8a5a00}.is-positive{background:#dcecff;color:#1c5792}
     .expected-result summary,.failure-details summary,.functional-difference summary{cursor:pointer;color:#175ea8;font-weight:600}.expected-result p{max-width:320px;line-height:1.5}.failure-details{min-width:150px;max-width:300px}.failure-in-cell{margin-top:6px}.functional-difference{margin-top:8px}.functional-difference table{width:100%;border-collapse:collapse;margin-top:6px}.functional-difference th,.functional-difference td{border:1px solid #d9dee7;padding:5px;text-align:left;vertical-align:top;font-size:12px}
     .screenshot-link{display:inline-block;padding:7px 9px;border-radius:6px;background:#e5f4f0;color:#08734a;text-decoration:none;font-weight:650}
@@ -576,7 +646,7 @@ function renderReport(
   </header>
   <main class="container">
     <section class="stats" aria-label="Run summary">
-      <div class="stat"><strong>${scenarioTests.length}</strong><span>Scenario cases</span></div>
+      <div class="stat"><strong>${scenarioEntries.length}</strong><span>Scenario cases</span></div>
       <div class="stat"><strong>${scenarioStats.passed}</strong><span>Scenario cases passed</span></div>
       <div class="stat"><strong>${scenarioStats.failed}</strong><span>Scenario cases failed</span></div>
       <div class="stat"><strong>${scenarioStats.negative}</strong><span>Negative scenarios</span></div>
@@ -589,9 +659,9 @@ function renderReport(
     </section>
     <section aria-labelledby="case-results-heading">
       <h2 id="case-results-heading">Test case results</h2>
-      <p class="scenario-intro">Functional scope: requirements/workbook compliance, rule behavior, positive and negative branches, XML and PDF input/output accuracy, workbook/XML/PDF integration consistency, and expected-versus-actual mismatch reporting. Each row shows the template and product scenario, business rule, fields covered, expected behavior, positive or negative coverage, execution status, and failed values.</p>
+      <p class="scenario-intro">Each row compares a test case's business rule and data field with the expected and actual XML/PDF result. Occurrence counts show how many times the expected output appears in each validated PDF; page numbers show where it appears.</p>
       <div class="case-table-wrap"><table class="case-table">
-        <thead><tr><th>Test case / scenario</th><th>Template / product</th><th>Business rule / fields mapped</th><th>Coverage</th><th>Expected result and input</th><th>Pass / fail</th><th>Failed field(s) / details</th><th>Failed PDF screenshot(s)</th></tr></thead>
+        <thead><tr><th>Test case</th><th>Business rule ID</th><th>Data field ID</th><th>Expected result</th><th>Actual result</th><th>Validation status</th><th>Expected result occurrences</th><th>Expected result PDF page(s)</th></tr></thead>
         <tbody>${renderedCases || '<tr><td colspan="8">No Excel-driven test cases were recorded in this run.</td></tr>'}</tbody>
       </table></div>
     </section>

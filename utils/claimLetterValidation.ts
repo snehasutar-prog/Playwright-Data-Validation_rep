@@ -12,6 +12,7 @@ import {
 import {
   comparePdfPages,
   extractPdfPages,
+  getPdfTextLines,
   type PdfComparisonReport,
   type PdfPageText,
 } from './pdfComparison';
@@ -76,6 +77,7 @@ interface ValidationData {
     key: string;
     path: string;
     text: string;
+    pages: PdfPageText[];
   }>;
 }
 
@@ -297,7 +299,23 @@ function softRuleCheck(rule: BusinessRule, dataPackName: string): void {
   }
   const isShown = pdfState === 'shown';
   expect.soft(isShown, `${rule.id} workbook PDF outcome`).toBe(actualResult);
-  assertRulePdfOutcome(rule, actualResult, data, rule.id);
+  const positions = getTestCasePdfPositions(
+    data.testCases.filter((testCase) => testCase.ruleId === rule.id),
+  );
+  if (positions.length === 0) {
+    assertRulePdfOutcome(rule, actualResult, data, rule.id);
+    return;
+  }
+  for (const position of positions) {
+    assertRulePdfOutcome(
+      rule,
+      actualResult,
+      data,
+      `${rule.id} ${position.description}`,
+      getScopedPdfText(data.pdfPages, position),
+      position.description,
+    );
+  }
 }
 
 export async function initializeDataPackValidation(dataPackName: string): Promise<void> {
@@ -339,12 +357,14 @@ export async function initializeDataPackValidation(dataPackName: string): Promis
         key: 'scriptura',
         path: dataPackPaths.scripturaPdf,
         text: pdfText,
+        pages: pdfPages,
       },
       {
         label: 'test_data/Claim_Settlement_Letter.pdf',
         key: 'test-data',
         path: testcasePdfPath,
         text: testcasePdfPages.map((page) => page.text).join(' '),
+        pages: testcasePdfPages,
       },
     ],
   });
@@ -354,28 +374,184 @@ function getQuotedText(value: string): string | undefined {
   return value.match(/["“]([^"”]+)["”]/)?.[1]?.trim();
 }
 
+type ExpectedResultArea = 'header-footer' | 'salutation' | 'document';
+
+interface ExpectedResultPosition {
+  area: ExpectedResultArea;
+  pageNumber?: number;
+  description: string;
+}
+
+function getExpectedResultPosition(expectedResult: string): ExpectedResultPosition {
+  const mentionsHeader = /\bheader\b/i.test(expectedResult);
+  const mentionsFooter = /\bfooter\b/i.test(expectedResult);
+  const area: ExpectedResultArea =
+    mentionsHeader && mentionsFooter
+      ? 'header-footer'
+      : /\bsalutation\b/i.test(expectedResult)
+        ? 'salutation'
+        : 'document';
+  const pageNumber = expectedResult.match(/\bpage\s*(\d+)(?!\d)/i)?.[1];
+  const areaDescription =
+    area === 'header-footer'
+      ? 'Header and Footer'
+      : area === 'salutation'
+        ? 'Salutation'
+        : 'Entire PDF';
+  const description = pageNumber
+    ? `${areaDescription} (Page ${pageNumber})`
+    : areaDescription;
+
+  return {
+    area,
+    pageNumber: pageNumber ? Number(pageNumber) : undefined,
+    description,
+  };
+}
+
+function getTestCasePdfPositions(
+  testCases: ClaimLetterTestCase[],
+): ExpectedResultPosition[] {
+  const positions = new Map<string, ExpectedResultPosition>();
+  for (const testCase of testCases) {
+    const position = getExpectedResultPosition(testCase.expectedResult);
+    positions.set(`${position.area}:${position.pageNumber ?? 'all'}`, position);
+  }
+  return [...positions.values()];
+}
+
+function getScopedPdfLines(
+  page: PdfPageText,
+  position: ExpectedResultPosition,
+): Array<{ text: string; y: number }> {
+  if (position.pageNumber !== undefined && page.pageNumber !== position.pageNumber) {
+    return [];
+  }
+
+  return getPdfTextLines(page).filter((line) => {
+    if (position.area === 'header-footer') {
+      return line.y >= page.height * 0.88 || line.y <= page.height * 0.08;
+    }
+    if (position.area === 'salutation') {
+      return /^\s*dear\b/i.test(line.text);
+    }
+    return true;
+  });
+}
+
+function getScopedPdfText(
+  pages: PdfPageText[],
+  position: ExpectedResultPosition,
+): string {
+  return pages
+    .flatMap((page) => getScopedPdfLines(page, position))
+    .map((line) => line.text)
+    .join(' ');
+}
+
+function countScopedTextOccurrences(
+  pages: PdfPageText[],
+  expectedText: string,
+  position: ExpectedResultPosition,
+): number {
+  return pages.reduce(
+    (total, page) =>
+      total +
+      getScopedPdfLines(page, position).reduce(
+        (pageTotal, line) => pageTotal + countTextOccurrences(line.text, expectedText),
+        0,
+      ),
+    0,
+  );
+}
+
+function countScopedEvidenceOccurrences(
+  pages: PdfPageText[],
+  evidence: RegExp,
+  position: ExpectedResultPosition,
+): number {
+  return pages.reduce(
+    (total, page) =>
+      total +
+      getScopedPdfLines(page, position).reduce(
+        (pageTotal, line) =>
+          pageTotal + countEvidenceOccurrences(line.text, evidence),
+        0,
+      ),
+    0,
+  );
+}
+
+function getTestCaseExpectedText(
+  testCase: ClaimLetterTestCase,
+  rule: BusinessRule,
+  expectedRuleResult: boolean,
+  data: ValidationData,
+): string | undefined {
+  const caseText = getQuotedText(testCase.expectedResult);
+  return caseText && !/<[^>]+>/.test(caseText)
+    ? caseText
+    : resolveRulePdfText(rule, expectedRuleResult, data);
+}
+
+function countTextOccurrences(text: string, expectedText: string): number {
+  if (!expectedText) return 0;
+
+  let count = 0;
+  let position = 0;
+  while ((position = text.indexOf(expectedText, position)) !== -1) {
+    count += 1;
+    position += expectedText.length;
+  }
+  return count;
+}
+
+function countEvidenceOccurrences(text: string, evidence: RegExp): number {
+  const globalEvidence = new RegExp(evidence.source, `${evidence.flags}g`);
+  return [...text.matchAll(globalEvidence)].length;
+}
+
 function assertTestCasePdfOutcome(
   testCase: ClaimLetterTestCase,
   rule: BusinessRule,
   expectedRuleResult: boolean,
   data: ValidationData,
-  pdfText: string,
+  pdfPages: PdfPageText[],
   pdfLabel: string,
-): void {
-  const caseText = getQuotedText(testCase.expectedResult);
-  const expectedText =
-    caseText && !/<[^>]+>/.test(caseText)
-      ? caseText
-      : resolveRulePdfText(rule, expectedRuleResult, data);
+  position: ExpectedResultPosition,
+): boolean {
+  const pdfText = getScopedPdfText(pdfPages, position);
+  const expectedText = getTestCaseExpectedText(
+    testCase,
+    rule,
+    expectedRuleResult,
+    data,
+  );
 
   if (expectedText) {
+    const matches = pdfText.includes(expectedText);
     expect
       .soft(pdfText, `${testCase.id} expected text in ${pdfLabel}`)
       .toContain(expectedText);
-    return;
+    return matches;
   }
 
-  assertRulePdfOutcome(rule, expectedRuleResult, data, testCase.id, pdfText, pdfLabel);
+  const evidence = data.ruleEvidence.get(rule.name.trim().toLowerCase());
+  if (!evidence) {
+    throw new Error(
+      `No PDF evidence check is defined for business rule "${rule.name}" (${rule.id}); add it to config/rule-evidence.json.`,
+    );
+  }
+  const matches = evidence.test(pdfText);
+  if (expectedRuleResult) {
+    expect.soft(pdfText, `${testCase.id} expected ${pdfLabel} content`).toMatch(evidence);
+    return matches;
+  }
+
+  expect
+    .soft(pdfText, `${testCase.id} content should be hidden in ${pdfLabel}`)
+    .not.toMatch(evidence);
+  return !matches;
 }
 
 async function attachFailedTestCasePdfScreenshots(
@@ -410,17 +586,23 @@ export async function validateClaimLetterTestCase(
 ): Promise<void> {
   const data = getValidationData(dataPackName);
   const { fields, rules } = data;
+  const expectedResultPosition = getExpectedResultPosition(testCase.expectedResult);
   let actualRuleResult: boolean | undefined;
   const fieldResults: Array<{
     id: string;
     name: string;
+    fieldExists: boolean;
+    mappingsMatch: boolean;
     expectedXmlValue: string;
     actualXmlValue: string;
     expectedPrintedText: string;
     pdfMatches: Record<string, boolean>;
+    pdfOccurrences: Record<string, number>;
   }> = [];
   let expectedOutputText: string | undefined;
   const expectedOutputPdfMatches: Record<string, boolean> = {};
+  const expectedOutputPdfPages: Record<string, number[]> = {};
+  const expectedOutputPdfOccurrences: Record<string, number> = {};
   testInfo.annotations.push({
     type: 'claim-letter-test-case',
     description: JSON.stringify({
@@ -456,8 +638,26 @@ export async function validateClaimLetterTestCase(
       for (const [index, fieldId] of testCase.fieldIds.entries()) {
         const field = fields.find((item) => item.id === fieldId);
         expect.soft(field, `${fieldId} exists in Data_Fields.xlsx`).toBeDefined();
-        if (!field) continue;
+        if (!field) {
+          fieldResults.push({
+            id: fieldId,
+            name: testCase.fieldNames[index] ?? 'Unknown field',
+            fieldExists: false,
+            mappingsMatch: false,
+            expectedXmlValue: '',
+            actualXmlValue: '',
+            expectedPrintedText: '',
+            pdfMatches: {},
+            pdfOccurrences: {},
+          });
+          continue;
+        }
 
+        const mappingsMatch =
+          normalizeFieldName(field.name) ===
+            normalizeFieldName(testCase.fieldNames[index] ?? '') &&
+          field.ruleIds.includes(rule.id) &&
+          rule.fieldIds.includes(fieldId);
         expect
           .soft(normalizeFieldName(field.name))
           .toBe(normalizeFieldName(testCase.fieldNames[index] ?? ''));
@@ -467,21 +667,32 @@ export async function validateClaimLetterTestCase(
         const xmlValue = readXmlField(data.xml, field);
         expect.soft(xmlValue, `${testCase.id} ${fieldId} XML value`).toBe(field.xmlValue);
         const pdfMatches: Record<string, boolean> = {};
+        const pdfOccurrences: Record<string, number> = {};
         if (field.printedAs !== '-') {
           for (const pdf of data.testCasePdfs) {
-            pdfMatches[pdf.label] = pdf.text.includes(field.printedAs);
+            const scopedText = getScopedPdfText(pdf.pages, expectedResultPosition);
+            const occurrences = countScopedTextOccurrences(
+              pdf.pages,
+              field.printedAs,
+              expectedResultPosition,
+            );
+            pdfMatches[pdf.label] = occurrences > 0;
+            pdfOccurrences[pdf.label] = occurrences;
             expect
-              .soft(pdf.text, `${testCase.id} ${fieldId} printed value in ${pdf.label}`)
+              .soft(scopedText, `${testCase.id} ${fieldId} printed value in ${pdf.label} (${expectedResultPosition.description})`)
               .toContain(field.printedAs);
           }
         }
         fieldResults.push({
           id: fieldId,
           name: field.name,
+          fieldExists: true,
+          mappingsMatch,
           expectedXmlValue: field.xmlValue,
           actualXmlValue: xmlValue,
           expectedPrintedText: field.printedAs,
           pdfMatches,
+          pdfOccurrences,
         });
       }
 
@@ -503,20 +714,46 @@ export async function validateClaimLetterTestCase(
       expect
         .soft(actualRuleResult, `${testCase.id} ${rule.id} XPath result`)
         .toBe(expectedRuleResult);
-      expectedOutputText = getQuotedText(testCase.expectedResult);
+      expectedOutputText = getTestCaseExpectedText(
+        testCase,
+        rule,
+        expectedRuleResult,
+        data,
+      );
       for (const pdf of data.testCasePdfs) {
-        if (expectedOutputText) {
-          expectedOutputPdfMatches[pdf.label] =
-            pdf.text.includes(expectedOutputText);
-        }
-        assertTestCasePdfOutcome(
+        expectedOutputPdfMatches[pdf.label] = assertTestCasePdfOutcome(
           testCase,
           rule,
           expectedRuleResult,
           data,
-          pdf.text,
+          pdf.pages,
           pdf.label,
+          expectedResultPosition,
         );
+        const evidence = data.ruleEvidence.get(rule.name.trim().toLowerCase());
+        expectedOutputPdfOccurrences[pdf.label] = expectedOutputText
+          ? countScopedTextOccurrences(
+              pdf.pages,
+              expectedOutputText,
+              expectedResultPosition,
+            )
+          : evidence
+            ? countScopedEvidenceOccurrences(
+                pdf.pages,
+                evidence,
+                expectedResultPosition,
+              )
+            : 0;
+        expectedOutputPdfPages[pdf.label] = pdf.pages
+          .filter((page) => {
+            const scopedText = getScopedPdfText([page], expectedResultPosition);
+            return expectedOutputText
+              ? scopedText.includes(expectedOutputText)
+              : expectedRuleResult && evidence
+                ? evidence.test(scopedText)
+                : false;
+          })
+          .map((page) => page.pageNumber);
       }
     },
   );
@@ -541,7 +778,10 @@ export async function validateClaimLetterTestCase(
         ? undefined
         : actualRuleResult ? 'TRUE' : 'FALSE',
       expectedOutputText,
+      expectedOutputLocation: expectedResultPosition.description,
       expectedOutputPdfMatches,
+      expectedOutputPdfPages,
+      expectedOutputPdfOccurrences,
       fields: fieldResults,
     };
     testInfo.annotations.push({
@@ -681,7 +921,8 @@ export function validateExcelMappings(dataPackName: string): void {
 }
 
 export async function validateFieldsAndRules(dataPackName: string): Promise<void> {
-  const { fields, rules, xml, testCasePdfs } = getValidationData(dataPackName);
+  const { fields, rules, xml, testCases, testCasePdfs } =
+    getValidationData(dataPackName);
 
   for (const field of fields) {
     await test.step(
@@ -698,13 +939,24 @@ export async function validateFieldsAndRules(dataPackName: string): Promise<void
             .toBe(field.xmlValue);
 
           if (field.printedAs !== '-') {
+            const positions = getTestCasePdfPositions(
+              testCases.filter((testCase) => testCase.fieldIds.includes(field.id)),
+            );
             for (const pdf of testCasePdfs) {
-              expect
-                .soft(
-                  pdf.text,
-                  `${field.id} printed value in ${pdf.label} "${field.printedAs}"`,
-                )
-                .toContain(field.printedAs);
+              const pdfTexts = positions.length
+                ? positions.map((position) => ({
+                    text: getScopedPdfText(pdf.pages, position),
+                    location: ` in ${position.description}`,
+                  }))
+                : [{ text: pdf.text, location: '' }];
+              for (const scopedPdf of pdfTexts) {
+                expect
+                  .soft(
+                    scopedPdf.text,
+                    `${field.id} printed value in ${pdf.label}${scopedPdf.location} "${field.printedAs}"`,
+                  )
+                  .toContain(field.printedAs);
+              }
             }
           }
         } catch (error) {
